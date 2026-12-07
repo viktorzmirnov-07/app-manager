@@ -28,6 +28,14 @@ async def proxy(request, page_nav=''):
     if module not in MODULES:
         raise web.HTTPNotFound()
     path = request.match_info.get('path','')
+    legacy_gallery = module == 'gallery' and request.path.startswith('/modules/gallery/')
+    prefix = f'/{module}' if request.path.startswith(f'/{module}/') else f'/modules/{module}'
+    if legacy_gallery and request.method in ('GET', 'HEAD'):
+        # The browser carries the old fragment across this redirect.
+        if path in ('', 'index.html'):
+            raise web.HTTPTemporaryRedirect(request.rel_url.with_path('/gallery/', keep_query=True))
+        if 'text/html' in request.headers.get('Accept', '') and not path.startswith(('api/', 'media/', 'assets/')):
+            raise web.HTTPTemporaryRedirect(request.rel_url.raw_path_qs.removeprefix('/modules'))
     base = MODULES[module]
     if path.startswith('_comfy/'):
         if module!='bridge' or path!='_comfy/view' or request.method not in ('GET','HEAD'):
@@ -36,7 +44,11 @@ async def proxy(request, page_nav=''):
     if any(part in ('.','..') for part in path.split('/')) or '\\' in path:
         raise web.HTTPBadRequest()
     from yarl import URL
-    target = URL(base+'/'+path).with_query(request.query)
+    if module == 'gallery':
+        # Preserve encoded slashes inside comic and album paths, along with repeated query parameters.
+        target = URL(base + request.rel_url.raw_path_qs[len(prefix):], encoded=True)
+    else:
+        target = URL(base+'/'+path).with_query(request.query)
     headers = {k:v for k,v in request.headers.items() if k.lower() not in HOP}
     headers['Accept-Encoding'] = 'identity'
     if base in MODULES.values():
@@ -45,7 +57,6 @@ async def proxy(request, page_nav=''):
         headers['Origin'] = base
     if module == 'screening':
         headers['X-Screening-Hub-Host'] = request.host.lower()
-    prefix = '/screening' if request.path.startswith('/screening/') else f'/modules/{module}'
     try:
         async with request.app['proxy_client'].request(request.method,target,headers=headers,
             data=request.content.iter_chunked(65536) if request.can_read_body else None,
@@ -64,13 +75,17 @@ async def proxy(request, page_nav=''):
             if upstream.headers.get('Location','').startswith('/'):
                 response_headers['Location'] = prefix+upstream.headers['Location']
             kind = upstream.headers.get('Content-Type','').split(';')[0]
-            if kind in ('text/html','text/css','text/javascript','application/javascript') and upstream.status==200:
+            transform_legacy = (module == 'bridge' or (legacy_gallery and not path.startswith('assets/'))) and kind in (
+                'text/html', 'text/css', 'text/javascript', 'application/javascript')
+            compress_screening = module == 'screening' and kind in ('text/html', 'text/css', 'text/javascript', 'application/javascript')
+            if upstream.status == 200 and (transform_legacy or compress_screening or (page_nav and kind == 'text/html')):
                 text = (await upstream.read()).decode('utf-8')
+                if transform_legacy:
+                    text = rewrite_text(text, prefix, module)
                 if page_nav and kind == 'text/html':
-                    text = text.replace('<body>', '<body>' + page_nav, 1)
-                # Screening Room uses module-relative URLs throughout.
-                if module != 'screening':
-                    text = rewrite_text(text,prefix,module)
+                    if module == 'gallery':
+                        text = text.replace('<base href="/"', '<base href="/gallery/"', 1)
+                    text = re.sub(r'<body\b[^>]*>', lambda match: match[0] + page_nav, text, count=1, flags=re.I)
                 for header in ('ETag','Last-Modified','Content-Encoding'):
                     response_headers.pop(header,None)
                 response = web.Response(body=text.encode(),status=upstream.status,headers=response_headers)

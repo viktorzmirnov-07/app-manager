@@ -84,13 +84,13 @@ class ScreeningLaunchTests(unittest.IsolatedAsyncioTestCase):
         import asyncio
         from types import SimpleNamespace
         from unittest.mock import AsyncMock
-        request = SimpleNamespace(method='GET', match_info={'path': 'library/'},
-                                  app={'screening_launch': asyncio.Lock()})
+        request = SimpleNamespace(method='GET', match_info={'module': 'screening', 'path': 'library/'},
+                                  app={'page_launch': {'screening': asyncio.Lock()}})
         with (patch.dict(wm.states, {'screening': {'running': True}}),
               patch.object(wm.manager, 'health', side_effect=[(False, 'Stopped'), (True, 'Ready')]),
               patch.object(wm.manager, 'launch') as launch,
               patch.object(wm, 'proxy', new_callable=AsyncMock) as proxy):
-            await wm.screening_page(request)
+            await wm.app_page(request)
             launch.assert_called_once_with(wm.APPS['screening'])
             proxy.assert_awaited_once()
 

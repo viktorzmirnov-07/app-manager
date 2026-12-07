@@ -56,28 +56,31 @@ def tailscale_names():
         logging.exception('Could not discover Tailscale names')
         return {socket.gethostname().lower()}
 
+APP_API_PREFIXES = ('/api/', '/screening/api/', '/gallery/api/', '/modules/gallery/api/')
+APP_PAGE_PREFIXES = ('/screening/', '/gallery/', '/modules/gallery/')
+
 @web.middleware
 async def guard(request, handler):
     if request.host.lower() not in request.app['hosts']:
         raise web.HTTPForbidden(text='Unknown host')
-    if request.method != 'GET':
+    if request.method not in ('GET', 'HEAD'):
         origin = request.headers.get('Origin')
         if origin and urlsplit(origin).netloc != request.host:
             raise web.HTTPForbidden(text='Origin rejected')
         if request.path.startswith('/api/') and request.headers.get('X-Manager-Token') != TOKEN:
             raise web.HTTPForbidden(text='Reload the page before trying again')
-        if request.path.startswith(('/modules/', '/screening/api/')) and not origin:
+        if request.path.startswith(('/modules/', '/screening/api/', '/gallery/')) and not origin:
             raise web.HTTPForbidden(text='Origin required')
     if request.path != '/login':
         authenticated = await asyncio.to_thread(AUTH.valid,request.cookies.get(COOKIE))
         if not authenticated:
-            if request.path.startswith(('/api/', '/screening/api/')):
+            if request.path.startswith(APP_API_PREFIXES):
                 return web.json_response({'error':'Sign in required'},status=401)
-            if request.method in ('GET', 'HEAD') and request.path.startswith('/screening/'):
-                return web.HTTPSeeOther('/login?' + urlencode({'next':request.rel_url.path_qs}))
+            if request.method in ('GET', 'HEAD') and (request.path in ('/gallery', '/screening') or request.path.startswith(APP_PAGE_PREFIXES)):
+                return web.HTTPSeeOther('/login?' + urlencode({'next':request.rel_url.raw_path_qs}))
             return web.HTTPSeeOther('/login')
         if request.path not in ('/account/password','/logout') and await asyncio.to_thread(AUTH.must_change):
-            if request.path.startswith('/api/'):
+            if request.path.startswith(APP_API_PREFIXES):
                 return web.json_response({'error':'Change the temporary password first'},status=403)
             return web.HTTPSeeOther('/account/password')
     response = await handler(request)
@@ -87,12 +90,12 @@ async def guard(request, handler):
     response.headers['X-Content-Type-Options'] = 'nosniff'
     return response
 
-def auth_page(change=False,error='',next_path=''):
+def auth_page(change=False,error=''):
     template = (manager.ROOT/'login.html').read_text(encoding='utf-8')
     values = {'TITLE':'Choose your password' if change else 'Welcome back',
         'DESCRIPTION':'Set your own password to continue. At least 12 characters.' if change else 'Sign in to your private workspace.',
-        'ACTION':'/account/password' if change else html.escape('/login' +
-            ('?' + urlencode({'next':next_path}) if next_path else '')), 'TOKEN':TOKEN,
+        # Posting to the current login URL keeps both its return query and legacy Gallery fragments.
+        'ACTION':'/account/password' if change else '', 'TOKEN':TOKEN,
         'FIELDS':('<label for="password">Current password</label>' if change else '<label for="password">Password</label>')+
             '<input id="password" name="password" type="password" autocomplete="current-password" required maxlength="256" autofocus>'+
             ('<label for="new">New password</label><input id="new" name="new" type="password" autocomplete="new-password" minlength="12" maxlength="256" required>'+
@@ -110,21 +113,21 @@ def session_response(token,path='/'):
 async def login(request):
     target = request.query.get('next','')
     parsed_target = urlsplit(target)
-    if (len(target) > 500 or parsed_target.scheme or parsed_target.netloc or '\\' in target or
-            not parsed_target.path.startswith('/screening/')):
+    if (len(target) > 2048 or parsed_target.scheme or parsed_target.netloc or '\\' in target or
+            not (parsed_target.path in ('/gallery', '/screening') or parsed_target.path.startswith(APP_PAGE_PREFIXES))):
         target = ''
     if request.method=='GET':
         if await asyncio.to_thread(AUTH.valid,request.cookies.get(COOKIE)):
             return web.HTTPSeeOther(target or '/')
-        return auth_page(next_path=target)
+        return auth_page()
     form = await request.post()
     if form.get('csrf')!=TOKEN: raise web.HTTPForbidden(text='Reload the login page.')
     address = request.remote or 'unknown'
     if await asyncio.to_thread(AUTH.blocked,address):
-        response=auth_page(error='Too many attempts. Try again in 15 minutes.',next_path=target);response.set_status(429);return response
+        response=auth_page(error='Too many attempts. Try again in 15 minutes.');response.set_status(429);return response
     if not await asyncio.to_thread(AUTH.verify,form.get('password','')):
         await asyncio.to_thread(AUTH.failure,address)
-        response=auth_page(error='Incorrect password.',next_path=target);response.set_status(401);return response
+        response=auth_page(error='Incorrect password.');response.set_status(401);return response
     token = await asyncio.to_thread(AUTH.session,address)
     return session_response(token,'/account/password' if await asyncio.to_thread(AUTH.must_change) else target or '/')
 
@@ -165,29 +168,35 @@ async function openModule(){try{let status=await (await fetch('/api/status')).js
     for key,value in {'NAME':APPS[module]['name'],'MODULE':module,'TOKEN':TOKEN,'NAV':hub_nav(module)}.items():page=page.replace('__'+key+'__',value)
     return web.Response(text=page,content_type='text/html')
 
-async def screening_page(request):
-    if 'screening' not in APPS:
+async def app_root(request):
+    location = request.rel_url.with_path(f"/{request.match_info['module']}/", keep_query=True)
+    raise web.HTTPPermanentRedirect(location)
+
+async def app_page(request):
+    module = request.match_info['module']
+    if module not in APPS:
         raise web.HTTPNotFound()
+    app = APPS[module]
     path = request.match_info['path']
     include_nav = request.method in ('GET', 'HEAD') and not path.startswith(('api/', 'media/', 'assets/')) and path not in ('app.js', 'style.css')
     if include_nav:
-        async with request.app['screening_launch']:
-            ready, detail = await asyncio.to_thread(manager.health, APPS['screening'])
+        async with request.app['page_launch'][module]:
+            ready, detail = await asyncio.to_thread(manager.health, app)
             if not ready:
                 try:
-                    await asyncio.to_thread(manager.launch, APPS['screening'])
-                    ready, detail = await asyncio.to_thread(manager.health, APPS['screening'])
+                    await asyncio.to_thread(manager.launch, app)
+                    ready, detail = await asyncio.to_thread(manager.health, app)
                     for _ in range(12):
                         if ready:
                             break
                         await asyncio.sleep(0.25)
-                        ready, detail = await asyncio.to_thread(manager.health, APPS['screening'])
+                        ready, detail = await asyncio.to_thread(manager.health, app)
                 except (RuntimeError, ValueError, OSError):
-                    raise web.HTTPServiceUnavailable(text='Screening Room could not start. Try again from Apps.')
-            states.setdefault('screening', {}).update(running=ready, detail=detail)
+                    raise web.HTTPServiceUnavailable(text=f"{app['name']} could not start. Try again from Apps.")
+            states.setdefault(module, {}).update(running=ready, detail=detail)
             if not ready:
-                raise web.HTTPServiceUnavailable(text='Screening Room is still starting. Reload this page.')
-    return await proxy(request, page_nav=hub_nav('screening') if include_nav else '')
+                raise web.HTTPServiceUnavailable(text=f"{app['name']} is still starting. Reload this page.")
+    return await proxy(request, page_nav=hub_nav(module) if include_nav else '')
 
 
 async def index(request):
@@ -265,16 +274,16 @@ def main():
         app['hosts'].add(f'{socket.gethostname().lower()}:{PORT}')
     app['internal_key'] = key
     app['tasks'] = set()
-    app['screening_launch'] = asyncio.Lock()
+    app['page_launch'] = {name: asyncio.Lock() for name in ('gallery', 'screening')}
     app.router.add_route('*','/login',login)
     app.router.add_route('*','/account/password',change_password)
     app.router.add_post('/logout',logout)
     app.router.add_get('/',index)
     app.router.add_get('/api/status',status)
     app.router.add_post('/api/apps/{app}/{action}',operate)
-    app.router.add_get('/{module:gallery|bridge}/',module_page)
-    app.router.add_get('/screening', lambda req: web.HTTPPermanentRedirect('/screening/'))
-    app.router.add_route('*','/{module:screening}/{path:.*}',screening_page)
+    app.router.add_get('/{module:bridge}/', module_page)
+    app.router.add_get('/{module:gallery|screening}', app_root)
+    app.router.add_route('*', '/{module:gallery|screening}/{path:.*}', app_page)
     app.router.add_route('*','/modules/{module}/{path:.*}',proxy)
     app.cleanup_ctx.append(lifetime)
     app.cleanup_ctx.append(proxy_context)

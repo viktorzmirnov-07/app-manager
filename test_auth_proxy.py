@@ -34,15 +34,20 @@ class AuthTests(unittest.TestCase):
 class ProxyTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.received=[]
+        self.raw_paths=[]
         upstream=web.Application()
         async def resource(request):
             self.received.append((request.path,dict(request.headers),await request.read()))
-            if request.path=='/clip':
+            self.raw_paths.append(request.rel_url.raw_path_qs)
+            if request.path in ('/clip', '/media/clip'):
                 return web.Response(status=206,body=b'abcdef',headers={'Content-Range':'bytes 0-5/12','Accept-Ranges':'bytes'},content_type='video/mp4')
-            if request.path=='/app.js':
+            if request.path in ('/app.js', '/assets/app.js'):
                 return web.Response(text="fetch('/api/status'); const img=`/media/${id}`;",content_type='application/javascript')
             if request.path=='/api/prompt':
                 return web.json_response({'prompt':'/api/test is user text'})
+            if request.path.startswith(('/settings/', '/comics/')):
+                return web.Response(text='<html><head><base href="/" /><script src="./assets/app.js"></script></head>'
+                    '<body style="margin:0"><div id="root"></div></body></html>', content_type='text/html')
             return web.Response(body=await request.read())
         upstream.router.add_route('*','/{path:.*}',resource)
         self.upstream=TestServer(upstream);await self.upstream.start_server()
@@ -54,6 +59,10 @@ class ProxyTests(unittest.IsolatedAsyncioTestCase):
         self.headers={'Host':'manager.test','Cookie':wm.COOKIE+'='+store.session()}
         app=web.Application(middlewares=[wm.guard]);app['hosts']={'manager.test'}
         app['internal_key'] = secrets.token_hex(32)
+        app['page_launch'] = {'gallery': asyncio.Lock()}
+        app.router.add_get('/login', wm.login)
+        app.router.add_get('/{module:gallery}', wm.app_root)
+        app.router.add_route('*', '/{module:gallery}/{path:.*}', wm.app_page)
         app.router.add_route('*','/modules/{module}/{path:.*}',hub_proxy.proxy)
         app.cleanup_ctx.append(hub_proxy.proxy_context)
         self.client=TestClient(TestServer(app));await self.client.start_server()
@@ -95,5 +104,67 @@ class ProxyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(res.status,200)
         self.assertEqual(self.received[-1][2],b'upload-data')
         self.assertEqual(self.received[-1][1]['Origin'],hub_proxy.MODULES['gallery'])
+
+    async def test_gallery_deep_link_returns_workspace_and_mounts_relative_assets(self):
+        with patch.object(wm.manager, 'health', return_value=(True, 'Ready')):
+            response = await self.client.get('/gallery/settings/vision', headers=self.headers)
+        self.assertEqual(response.status, 200)
+        page = await response.text()
+        self.assertNotIn('<iframe', page)
+        self.assertIn('<base href="/gallery/" />', page)
+        self.assertIn('aria-label="Workspace"', page)
+        self.assertIn('href="/account/password"', page)
+        self.assertIn('<div id="root">', page)
+        self.assertEqual(self.raw_paths[-1], '/settings/vision')
+
+    async def test_canonical_gallery_preserves_bundles_api_and_video_ranges(self):
+        for prefix in ('/gallery', '/modules/gallery'):
+            script = await self.client.get(prefix + '/assets/app.js', headers=self.headers)
+            self.assertEqual(await script.text(), "fetch('/api/status'); const img=`/media/${id}`;")
+            data = await self.client.get(prefix + '/api/prompt', headers=self.headers)
+            self.assertEqual((await data.json())['prompt'], '/api/test is user text')
+            video = await self.client.get(prefix + '/media/clip', headers={**self.headers, 'Range': 'bytes=0-5'})
+            self.assertEqual(video.status, 206)
+            self.assertEqual(video.headers['Content-Range'], 'bytes 0-5/12')
+            self.assertEqual(await video.read(), b'abcdef')
+
+    async def test_gallery_legacy_bookmarks_redirect_without_replacing_fragment(self):
+        for old, destination in (
+                ('/modules/gallery/#/nsfw', '/gallery/'),
+                ('/modules/gallery/index.html?view=albums#/library', '/gallery/?view=albums'),
+                ('/gallery?view=albums', '/gallery/?view=albums'),
+                ('/modules/gallery/settings/vision', '/gallery/settings/vision')):
+            response = await self.client.get(old, headers={**self.headers, 'Accept': 'text/html'}, allow_redirects=False)
+            self.assertIn(response.status, (307, 308))
+            self.assertEqual(response.headers['Location'], destination)
+        self.assertEqual(self.received, [])
+
+    async def test_encoded_comic_path_and_filters_round_trip_through_login_and_proxy(self):
+        path = '/gallery/comics/year%2Fchapter%231?page=3&tag=one&tag=two'
+        response = await self.client.get(path, headers={'Host': 'manager.test'}, allow_redirects=False)
+        self.assertEqual(response.status, 303)
+        form = await self.client.get(response.headers['Location'], headers={'Host': 'manager.test'})
+        self.assertIn('method="post" action=""', await form.text())
+        response = await self.client.get(response.headers['Location'], headers=self.headers, allow_redirects=False)
+        self.assertEqual(response.status, 303)
+        self.assertEqual(response.headers['Location'], path)
+        with patch.object(wm.manager, 'health', return_value=(True, 'Ready')):
+            response = await self.client.get(path, headers=self.headers)
+        self.assertEqual(response.status, 200)
+        self.assertEqual(self.raw_paths[-1], path.removeprefix('/gallery'))
+
+    async def test_gallery_api_requires_login_and_same_origin_for_writes(self):
+        for prefix in ('/gallery', '/modules/gallery'):
+            response = await self.client.get(prefix + '/api/prompt', headers={'Host': 'manager.test'})
+            self.assertEqual(response.status, 401)
+        for headers in (self.headers, {**self.headers, 'Origin': 'http://elsewhere.test'}):
+            response = await self.client.put('/gallery/api/upload', headers=headers, data=b'change')
+            self.assertEqual(response.status, 403)
+        self.assertEqual(self.received, [])
+        response = await self.client.put('/gallery/api/upload',
+            headers={**self.headers, 'Origin': 'http://manager.test'}, data=b'change')
+        self.assertEqual(response.status, 200)
+        self.assertEqual(self.received[-1][1]['Origin'], hub_proxy.MODULES['gallery'])
+        self.assertEqual(self.received[-1][2], b'change')
 
 if __name__=='__main__':unittest.main()
