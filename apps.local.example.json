@@ -1,7 +1,7 @@
 [
   {
     "id": "screening",
-    "cwd": "{appsRoot}/ScreeningRoom/publish",
+    "cwd": "{appsRoot}/screening-room/publish",
     "command": [
       "dotnet",
       "{cwd}/ScreeningRoom.dll",

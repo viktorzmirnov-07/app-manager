@@ -36,6 +36,24 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(health(link), (True, 'Website'))
         self.assertFalse(matches(link, {}))
 
+    def test_packaged_siblings_are_discovered_and_bot_overrides_stay_local(self):
+        site = self.root / 'screening-room' / 'publish'
+        bot = self.root / 'telegram-bridge'
+        profiles = self.profiles([{'id': 'telegram', 'scheduledTask': 'Test bot instance',
+                                   'env': {'TELEGRAM_BRIDGE_DATA_DIR': '{cwd}/data-test'}}])
+        self.assertEqual(Path(profiles['screening']['cwd']), site)
+        self.assertEqual(Path(profiles['telegram']['cwd']), bot)
+        self.assertEqual(Path(profiles['telegram']['command'][1]), bot / 'bot.py')
+        self.assertEqual(Path(profiles['telegram']['env']['TELEGRAM_BRIDGE_DATA_DIR']), bot / 'data-test')
+        from manager import scheduled_task
+        with patch('manager.subprocess.run') as execute:
+            scheduled_task(profiles['telegram'], 'Stop')
+        args, kwargs = execute.call_args
+        self.assertEqual(kwargs['env']['APP_MANAGER_TASK_NAME'], 'Test bot instance')
+        self.assertEqual(Path(kwargs['env']['APP_MANAGER_TASK_SCRIPT']), bot / 'bot.py')
+        self.assertEqual(Path(kwargs['env']['APP_MANAGER_TASK_EXE']), bot / '.venv/Scripts/pythonw.exe')
+        self.assertIn('Get-ScheduledTask', args[0][-1])
+
     def test_private_module_key_requires_loopback_health_and_proxy(self):
         for field in ['health', 'proxyUrl']:
             with self.subTest(field=field), self.assertRaises(ValueError):

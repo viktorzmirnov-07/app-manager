@@ -98,10 +98,25 @@ def health(app):
         return False, 'Starting / not responding' if processes(app, include_helpers=False) else 'Stopped'
 
 def scheduled_task(app, action):
-    task=app['scheduledTask'].replace("'","''")
-    subprocess.run(['powershell.exe','-NoProfile','-NonInteractive','-Command',
-        f"$ErrorActionPreference='Stop'; {action}-ScheduledTask -TaskName '{task}'"],
-        check=True,capture_output=True,creationflags=subprocess.CREATE_NO_WINDOW)
+    if action not in ('Start', 'Stop'):
+        raise ValueError('Unsupported scheduled task operation.')
+    env = dict(os.environ, APP_MANAGER_TASK_NAME=app['scheduledTask'])
+    command = "$ErrorActionPreference='Stop'\n$task = @(Get-ScheduledTask -TaskName $env:APP_MANAGER_TASK_NAME -ErrorAction Stop)\n"
+    command += "if ($task.Count -ne 1 -or $task[0].TaskName -ne $env:APP_MANAGER_TASK_NAME) { throw 'Task name is ambiguous.' }\n"
+    if app['id'] == 'telegram':
+        env['APP_MANAGER_TASK_EXE'] = os.path.abspath(app['command'][0])
+        env['APP_MANAGER_TASK_SCRIPT'] = os.path.abspath(app['match'])
+        command += """
+$entry = $task[0].Actions
+if ($entry.Count -ne 1 -or
+    [IO.Path]::GetFullPath($entry[0].Execute) -ne $env:APP_MANAGER_TASK_EXE -or
+    [IO.Path]::GetFullPath($entry[0].Arguments.Trim().Trim('"')) -ne $env:APP_MANAGER_TASK_SCRIPT) {
+    throw 'The scheduled task belongs to a different Telegram Bridge instance.'
+}
+"""
+    command += f"{action}-ScheduledTask -InputObject $task[0]"
+    subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', command],
+                   check=True, capture_output=True, env=env, creationflags=subprocess.CREATE_NO_WINDOW)
 
 
 def launch(app):

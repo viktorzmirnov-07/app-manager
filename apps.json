@@ -73,7 +73,7 @@
     "id": "telegram",
     "name": "Telegram Bot",
     "description": "Telegram bot",
-    "cwd": "{appsRoot}/TelegramBridge",
+    "cwd": "{appsRoot}/telegram-bridge",
     "command": [
       "{cwd}/.venv/Scripts/pythonw.exe",
       "{cwd}/bot.py"
@@ -89,7 +89,7 @@
     "url": "http://127.0.0.1:8095/",
     "health": "http://127.0.0.1:8095/health",
     "proxyUrl": "http://127.0.0.1:8095",
-    "cwd": "{appsRoot}/ScreeningRoom/publish",
+    "cwd": "{appsRoot}/screening-room/publish",
     "command": [
       "dotnet",
       "{cwd}/ScreeningRoom.dll",

@@ -80,11 +80,19 @@ class ManagerTests(unittest.TestCase):
         from pathlib import Path
         with tempfile.TemporaryDirectory() as folder:
             script=Path(folder)/'headless.py'
-            script.write_text('import time\ntime.sleep(90)\n',encoding='utf-8')
-            app={'id':'headless-selftest','cwd':folder,'command':[sys.executable,str(script)],'match':str(script),'processHealth':True}
+            script.write_text("import os,time\nfrom pathlib import Path\n"
+                              "Path(os.environ['APP_TEST_MARKER']).write_text('started')\n"
+                              "time.sleep(90)\n", encoding='utf-8')
+            marker = Path(folder)/'ready'
+            app={'id':'headless-selftest','cwd':folder,'command':[sys.executable,str(script)],'match':str(script),'processHealth':True,
+                 'env':{'APP_TEST_MARKER':str(marker)}}
             try:
                 self.assertEqual(manager.launch(app),'Started')
                 self.assertEqual(manager.health(app),(True,'Running'))
+                for _ in range(50):
+                    if marker.exists(): break
+                    manager.time.sleep(.05)
+                self.assertEqual(marker.read_text(), 'started')
             finally:manager.stop(app)
             self.assertEqual(manager.health(app),(False,'Stopped'))
 
