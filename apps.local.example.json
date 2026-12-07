@@ -1,0 +1,18 @@
+[
+  {
+    "id": "screening",
+    "cwd": "{appsRoot}/ScreeningRoom/publish",
+    "command": [
+      "dotnet",
+      "{cwd}/ScreeningRoom.dll",
+      "--Managed",
+      "true"
+    ],
+    "match": "{cwd}/ScreeningRoom.dll",
+    "requires": "{cwd}/ScreeningRoom.dll"
+  },
+  {
+    "id": "telegram",
+    "enabled": false
+  }
+]
