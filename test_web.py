@@ -36,6 +36,8 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(apps),6)
         screening=next(app for app in apps if app['id']=='screening')
         self.assertEqual(screening['url'],'/screening/')
+        self.assertFalse(screening['canStop'])
+        self.assertTrue(next(a for a in apps if a['id']=='bridge')['canStop'])
         self.assertNotIn('finance', [app['id'] for app in apps])
         bot=next(app for app in apps if app['id']=='telegram')
         self.assertIsNone(bot['url'])
@@ -83,16 +85,16 @@ class ScreeningLaunchTests(unittest.IsolatedAsyncioTestCase):
     async def test_deep_link_starts_backend_after_stale_ready_poll(self):
         import asyncio
         from types import SimpleNamespace
-        from unittest.mock import AsyncMock
-        request = SimpleNamespace(method='GET', match_info={'module': 'screening', 'path': 'library/'},
+        from yarl import URL
+        request = SimpleNamespace(host='localhost:8092', path='/screening/library/',
+                                  rel_url=URL('/screening/library/'), match_info={'module': 'screening'},
                                   app={'page_launch': {'screening': asyncio.Lock()}})
         with (patch.dict(wm.states, {'screening': {'running': True}}),
               patch.object(wm.manager, 'health', side_effect=[(False, 'Stopped'), (True, 'Ready')]),
-              patch.object(wm.manager, 'launch') as launch,
-              patch.object(wm, 'proxy', new_callable=AsyncMock) as proxy):
-            await wm.app_page(request)
+              patch.object(wm.manager, 'launch') as launch):
+            response = await wm.app_page(request)
             launch.assert_called_once_with(wm.APPS['screening'])
-            proxy.assert_awaited_once()
+            self.assertEqual(response.headers['Location'],'http://127.0.0.1:8095/screening/library/')
 
 class NetworkTests(unittest.TestCase):
     def test_lan_discovery_excludes_tailscale_public_and_link_local(self):

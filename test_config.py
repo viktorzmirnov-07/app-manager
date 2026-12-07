@@ -45,7 +45,7 @@ class ConfigTests(unittest.TestCase):
         gallery = profiles['gallery']
         gallery_dll = self.root / 'home-gallery' / 'publish' / 'HomeGallery.Api.dll'
         self.assertEqual(Path(gallery['command'][1]), gallery_dll)
-        self.assertEqual(gallery['command'][2:], ['--Gallery:Mode', 'Managed'])
+        self.assertEqual(gallery['command'][2:], ['--Gallery:Mode', 'Standalone'])
         self.assertEqual(Path(gallery['match']), gallery_dll)
         self.assertEqual(Path(gallery['requires']), gallery_dll)
         self.assertEqual(Path(profiles['telegram']['cwd']), bot)

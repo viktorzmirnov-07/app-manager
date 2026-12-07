@@ -4,9 +4,7 @@
     "cwd": "{appsRoot}/screening-room/publish",
     "command": [
       "dotnet",
-      "{cwd}/ScreeningRoom.dll",
-      "--Managed",
-      "true"
+      "{cwd}/ScreeningRoom.dll"
     ],
     "match": "{cwd}/ScreeningRoom.dll",
     "requires": "{cwd}/ScreeningRoom.dll"

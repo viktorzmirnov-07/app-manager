@@ -1,4 +1,4 @@
-"""Authenticated, streaming path proxy for the two launcher modules."""
+"""Authenticated streaming proxy for Bridge."""
 import asyncio
 import re
 from app_config import PROXIED, load_apps
@@ -23,19 +23,12 @@ async def proxy_context(app):
     yield
     await app['proxy_client'].close()
 
-async def proxy(request, page_nav=''):
+async def proxy(request):
     module = request.match_info['module']
     if module not in MODULES:
         raise web.HTTPNotFound()
     path = request.match_info.get('path','')
-    legacy_gallery = module == 'gallery' and request.path.startswith('/modules/gallery/')
-    prefix = f'/{module}' if request.path.startswith(f'/{module}/') else f'/modules/{module}'
-    if legacy_gallery and request.method in ('GET', 'HEAD'):
-        # The browser carries the old fragment across this redirect.
-        if path in ('', 'index.html'):
-            raise web.HTTPTemporaryRedirect(request.rel_url.with_path('/gallery/', keep_query=True))
-        if 'text/html' in request.headers.get('Accept', '') and not path.startswith(('api/', 'media/', 'assets/')):
-            raise web.HTTPTemporaryRedirect(request.rel_url.raw_path_qs.removeprefix('/modules'))
+    prefix = f'/modules/{module}'
     base = MODULES[module]
     if path.startswith('_comfy/'):
         if module!='bridge' or path!='_comfy/view' or request.method not in ('GET','HEAD'):
@@ -44,19 +37,13 @@ async def proxy(request, page_nav=''):
     if any(part in ('.','..') for part in path.split('/')) or '\\' in path:
         raise web.HTTPBadRequest()
     from yarl import URL
-    if module == 'gallery':
-        # Preserve encoded slashes inside comic and album paths, along with repeated query parameters.
-        target = URL(base + request.rel_url.raw_path_qs[len(prefix):], encoded=True)
-    else:
-        target = URL(base+'/'+path).with_query(request.query)
+    target = URL(base+'/'+path).with_query(request.query)
     headers = {k:v for k,v in request.headers.items() if k.lower() not in HOP}
     headers['Accept-Encoding'] = 'identity'
     if base in MODULES.values():
         headers['X-Hub-Internal-Key'] = request.app['internal_key']
     if request.method not in ('GET','HEAD'):
         headers['Origin'] = base
-    if module == 'screening':
-        headers['X-Screening-Hub-Host'] = request.host.lower()
     try:
         async with request.app['proxy_client'].request(request.method,target,headers=headers,
             data=request.content.iter_chunked(65536) if request.can_read_body else None,
@@ -67,25 +54,14 @@ async def proxy(request, page_nav=''):
             if upstream.status in (200, 206, 304):
                 if module == 'bridge' and path.startswith('gallery-thumbnails/') and upstream.status in (200, 304):
                     cache_control = 'private, max-age=31536000, immutable'
-                elif module == 'screening' and path.startswith('media/'):
-                    cache_control = upstream.headers.get('Cache-Control', cache_control)
             response_headers['Cache-Control'] = cache_control
             response_headers['X-Frame-Options'] = 'SAMEORIGIN'
             response_headers['X-Content-Type-Options'] = 'nosniff'
             if upstream.headers.get('Location','').startswith('/'):
                 response_headers['Location'] = prefix+upstream.headers['Location']
             kind = upstream.headers.get('Content-Type','').split(';')[0]
-            transform_legacy = (module == 'bridge' or (legacy_gallery and not path.startswith('assets/'))) and kind in (
-                'text/html', 'text/css', 'text/javascript', 'application/javascript')
-            compress_screening = module == 'screening' and kind in ('text/html', 'text/css', 'text/javascript', 'application/javascript')
-            if upstream.status == 200 and (transform_legacy or compress_screening or (page_nav and kind == 'text/html')):
-                text = (await upstream.read()).decode('utf-8')
-                if transform_legacy:
-                    text = rewrite_text(text, prefix, module)
-                if page_nav and kind == 'text/html':
-                    if module == 'gallery':
-                        text = text.replace('<base href="/"', '<base href="/gallery/"', 1)
-                    text = re.sub(r'<body\b[^>]*>', lambda match: match[0] + page_nav, text, count=1, flags=re.I)
+            if upstream.status == 200 and kind in ('text/html', 'text/css', 'text/javascript', 'application/javascript'):
+                text = rewrite_text((await upstream.read()).decode('utf-8'), prefix, module)
                 for header in ('ETag','Last-Modified','Content-Encoding'):
                     response_headers.pop(header,None)
                 response = web.Response(body=text.encode(),status=upstream.status,headers=response_headers)

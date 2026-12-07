@@ -13,7 +13,7 @@ DATA = Path(os.environ.get("APP_MANAGER_DATA_DIR") or LOCAL / "AppManager").reso
 OVERRIDES = Path(os.environ.get("APP_MANAGER_APPS") or ROOT / "apps.local.json")
 KEY_FILE = Path(os.environ.get("APP_MANAGER_KEY_FILE") or DATA / "internal.key")
 PORT = int(os.environ.get("APP_MANAGER_PORT", "8092"))
-PROXIED = frozenset({"gallery", "bridge", "screening"})
+PROXIED = frozenset({"bridge"})
 
 
 def internal_key():
@@ -84,13 +84,22 @@ def load_apps(*, catalog=ROOT / "apps.json", overrides=OVERRIDES, apps_root=None
         if profile.get("kind", "process") not in {"link", "process"}:
             raise ValueError(f"Unknown profile kind for {app_id}.")
         if profile.get("kind") == "link":
-            if app_id in PROXIED or not profile.get("url"):
+            if app_id in {"bridge", "gallery", "screening"} or not profile.get("url"):
                 raise ValueError(f"{app_id} requires a URL and a dedicated ID for a website link.")
         elif not profile.get("command") or not (profile.get("match") or profile.get("matchNames")):
             raise ValueError(f"{app_id} requires a launch command and a process matcher.")
         if app_id in PROXIED:
             if not local_service_url(profile["health"]) or not local_service_url(profile["proxyUrl"]):
                 raise ValueError(f"{app_id} requires a loopback health URL and proxy URL.")
+        if app_id in {"gallery", "screening"}:
+            if not all(local_service_url(profile[field]) for field in ("url", "health")):
+                raise ValueError(f"{app_id} requires loopback app and health URLs.")
+            for field in ("url", "tailnetUrl"):
+                if profile.get(field):
+                    parsed = urlsplit(profile[field])
+                    if (parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username
+                            or parsed.password or parsed.query or parsed.fragment):
+                        raise ValueError(f"{app_id}.{field} must be an absolute application base URL.")
         for option in ("url", "openUrl"):
             value = profile.get(option)
             if value and urlsplit(value).scheme not in ("https", "http"):

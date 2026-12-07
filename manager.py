@@ -88,11 +88,6 @@ def health(app):
         elif app['id'] == 'ollama':
             count = len(json.loads(data).get('models', []))
             detail = f'{count} model(s) loaded' if count else 'No models loaded'
-        elif app['id'] == 'gallery' and data.lstrip().startswith(b'{'):
-            state = json.loads(data)
-            active = [label for key, label in [('tag', 'Tagging'), ('videos', 'Video preparation'),
-                       ('duplicates', 'Duplicate scan')] if state.get(key, {}).get('active')]
-            detail = ' · '.join(active) or detail
         return True, detail
     except Exception:
         return False, 'Starting / not responding' if processes(app, include_helpers=False) else 'Stopped'
@@ -234,7 +229,9 @@ def main():
                 else:
                     if not health(app)[0]:
                         launch(app)
-                    if app['id'] in PROXIED:
+                    if app['id'] in ('gallery', 'screening'):
+                        webbrowser.open(app['url'])
+                    elif app['id'] in PROXIED:
                         webbrowser.open(f"http://127.0.0.1:{PORT}/{app['id']}/")
                     elif app.get('url'):
                         webbrowser.open(app.get('openUrl') or app['url'])
@@ -256,7 +253,9 @@ def main():
         statuses[app['id']] = tk.StringVar(value='Checking…')
         tk.Label(left, textvariable=statuses[app['id']], font=('Segoe UI', 10), fg='#a9c4b8', bg='#222428').pack(anchor='w', pady=(4,0))
         controls[app['id']] = []
-        actions = [] if app.get('kind') == 'link' else [('start', 'Start'), ('stop', 'Stop')]
+        actions = [] if app.get('kind') == 'link' else [('start', 'Start')]
+        if actions and app['id'] not in ('gallery', 'screening'):
+            actions.append(('stop', 'Stop'))
         if app.get('url') or app.get('openCommand'):
             actions.append(('open', 'Open ↗'))
         for operation, label in actions:

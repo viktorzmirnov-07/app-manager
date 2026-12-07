@@ -12,6 +12,7 @@ import webbrowser
 import html
 from urllib.parse import urlencode, urlsplit
 from aiohttp import web
+from yarl import URL
 import manager
 from auth_store import AuthStore, COOKIE, SESSION_SECONDS
 from hub_proxy import proxy, proxy_context
@@ -56,8 +57,10 @@ def tailscale_names():
         logging.exception('Could not discover Tailscale names')
         return {socket.gethostname().lower()}
 
-APP_API_PREFIXES = ('/api/', '/screening/api/', '/gallery/api/', '/modules/gallery/api/')
-APP_PAGE_PREFIXES = ('/screening/', '/gallery/', '/modules/gallery/')
+STANDALONE = frozenset({'gallery', 'screening'})
+APP_ROOTS = tuple(prefix + name for prefix in ('/', '/modules/') for name in sorted(STANDALONE))
+APP_PAGE_PREFIXES = tuple(root + '/' for root in APP_ROOTS)
+APP_API_PREFIXES = ('/api/',) + tuple(root + '/api/' for root in APP_ROOTS)
 
 @web.middleware
 async def guard(request, handler):
@@ -76,7 +79,7 @@ async def guard(request, handler):
         if not authenticated:
             if request.path.startswith(APP_API_PREFIXES):
                 return web.json_response({'error':'Sign in required'},status=401)
-            if request.method in ('GET', 'HEAD') and (request.path in ('/gallery', '/screening') or request.path.startswith(APP_PAGE_PREFIXES)):
+            if request.method in ('GET', 'HEAD') and (request.path in APP_ROOTS or request.path.startswith(APP_PAGE_PREFIXES)):
                 return web.HTTPSeeOther('/login?' + urlencode({'next':request.rel_url.raw_path_qs}))
             return web.HTTPSeeOther('/login')
         if request.path not in ('/account/password','/logout') and await asyncio.to_thread(AUTH.must_change):
@@ -84,7 +87,7 @@ async def guard(request, handler):
                 return web.json_response({'error':'Change the temporary password first'},status=403)
             return web.HTTPSeeOther('/account/password')
     response = await handler(request)
-    if not request.path.startswith('/screening/media/') or response.status not in (200, 206, 304):
+    if not request.path.startswith('/modules/bridge/'):
         response.headers['Cache-Control'] = 'no-store'
     response.headers['X-Frame-Options'] = 'SAMEORIGIN'
     response.headers['X-Content-Type-Options'] = 'nosniff'
@@ -114,7 +117,7 @@ async def login(request):
     target = request.query.get('next','')
     parsed_target = urlsplit(target)
     if (len(target) > 2048 or parsed_target.scheme or parsed_target.netloc or '\\' in target or
-            not (parsed_target.path in ('/gallery', '/screening') or parsed_target.path.startswith(APP_PAGE_PREFIXES))):
+            not (parsed_target.path in APP_ROOTS or parsed_target.path.startswith(APP_PAGE_PREFIXES))):
         target = ''
     if request.method=='GET':
         if await asyncio.to_thread(AUTH.valid,request.cookies.get(COOKIE)):
@@ -158,7 +161,7 @@ def hub_nav(active=''):
 
 async def module_page(request):
     module=request.match_info['module']
-    if module not in APPS or module not in ('gallery','bridge'): raise web.HTTPNotFound()
+    if module not in APPS or module != 'bridge': raise web.HTTPNotFound()
     if not manager.configured(APPS[module]):
         raise web.HTTPServiceUnavailable(text='Configure this application in your local launcher profile.')
     page='''<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>__NAME__ · Hub</title><style>html,body{margin:0;background:#17181a;color:#eee;height:100%;font:14px system-ui}iframe{display:block;width:100%;height:calc(100dvh - 44px);border:0}#loading{padding:24px;color:#a5a9b2}#loading button{background:#333;color:#eee;border:0;border-radius:6px;padding:10px;cursor:pointer}#loading a{color:#ddd}</style></head><body>__NAV__<div id="loading">Opening __NAME__…</div><iframe id="module" title="__NAME__" allow="fullscreen" allowfullscreen hidden></iframe><script>
@@ -168,35 +171,57 @@ async function openModule(){try{let status=await (await fetch('/api/status')).js
     for key,value in {'NAME':APPS[module]['name'],'MODULE':module,'TOKEN':TOKEN,'NAV':hub_nav(module)}.items():page=page.replace('__'+key+'__',value)
     return web.Response(text=page,content_type='text/html')
 
-async def app_root(request):
-    location = request.rel_url.with_path(f"/{request.match_info['module']}/", keep_query=True)
-    raise web.HTTPPermanentRedirect(location)
+async def start_standalone(request, app):
+    module = app['id']
+    async with request.app['page_launch'][module]:
+        ready, detail = await asyncio.to_thread(manager.health, app)
+        result = 'Already running'
+        if not ready:
+            result = await asyncio.to_thread(manager.launch, app)
+            for attempt in range(13):
+                ready, detail = await asyncio.to_thread(manager.health, app)
+                if ready:
+                    break
+                if attempt < 12:
+                    await asyncio.sleep(.25)
+        states.setdefault(module, {}).update(running=ready, detail=detail)
+        if not ready:
+            raise RuntimeError(f"{app['name']} is still starting. Try again from Apps.")
+        return result
+
 
 async def app_page(request):
     module = request.match_info['module']
     if module not in APPS:
         raise web.HTTPNotFound()
     app = APPS[module]
-    path = request.match_info['path']
-    include_nav = request.method in ('GET', 'HEAD') and not path.startswith(('api/', 'media/', 'assets/')) and path not in ('app.js', 'style.css')
-    if include_nav:
-        async with request.app['page_launch'][module]:
-            ready, detail = await asyncio.to_thread(manager.health, app)
-            if not ready:
-                try:
-                    await asyncio.to_thread(manager.launch, app)
-                    ready, detail = await asyncio.to_thread(manager.health, app)
-                    for _ in range(12):
-                        if ready:
-                            break
-                        await asyncio.sleep(0.25)
-                        ready, detail = await asyncio.to_thread(manager.health, app)
-                except (RuntimeError, ValueError, OSError):
-                    raise web.HTTPServiceUnavailable(text=f"{app['name']} could not start. Try again from Apps.")
-            states.setdefault(module, {}).update(running=ready, detail=detail)
-            if not ready:
-                raise web.HTTPServiceUnavailable(text=f"{app['name']} is still starting. Reload this page.")
-    return await proxy(request, page_nav=hub_nav(module) if include_nav else '')
+    local = urlsplit('//' + request.host).hostname in ('localhost', '127.0.0.1', '::1')
+    base = app.get('url' if local else 'tailnetUrl')
+    if not base:
+        raise web.HTTPServiceUnavailable(text=f"Configure the private Tailscale URL for {app['name']} in its launcher profile.")
+    prefix = ('/modules/' if request.path.startswith('/modules/') else '/') + module
+    path = request.rel_url.raw_path[len(prefix):].lstrip('/')
+    if module == 'gallery' and path == 'index.html':
+        path = ''
+    target = base.rstrip('/') + '/' + path
+    if request.rel_url.raw_query_string:
+        target += '?' + request.rel_url.raw_query_string
+    try:
+        await start_standalone(request, app)
+    except (OSError, ValueError, RuntimeError) as exc:
+        logging.warning('Could not open %s: %s', module, exc)
+        raise web.HTTPServiceUnavailable(text=f"{app['name']} could not open. Check its status in Apps.")
+    # Browsers carry the original fragment when Location has none.
+    return web.HTTPFound(URL(target, encoded=True))
+
+
+def add_app_routes(app):
+    app.router.add_get('/{module:bridge}/', module_page)
+    for prefix in ('/', '/modules/'):
+        route = prefix + '{module:gallery|screening}'
+        app.router.add_get(route, app_page)
+        app.router.add_get(route + '/{path:.*}', app_page)
+    app.router.add_route('*', '/modules/{module:bridge}/{path:.*}', proxy)
 
 
 async def index(request):
@@ -207,7 +232,8 @@ async def index(request):
 async def status(request):
     return web.json_response({'apps':[{'id':a['id'],'name':a['name'],'description':a['description'],
         'port':urlsplit(a.get('url','')).port, 'controllable':a.get('kind') != 'link' and manager.configured(a),
-        'url':('/'+a['id']+'/' if a['id'] in PROXIED else a.get('openUrl') or a.get('url')),
+        'url':('/'+a['id']+'/' if a['id'] in PROXIED | STANDALONE else a.get('openUrl') or a.get('url')),
+        'canStop':a['id'] not in STANDALONE,
         **states.get(a['id'], {'running':False,'detail':'Checking…'}),
         'operation':operations.get(a['id'])} for a in APPS.values()]})
 
@@ -217,12 +243,17 @@ async def operate(request):
         raise web.HTTPNotFound()
     if APPS[app_id].get('kind') == 'link' or not manager.configured(APPS[app_id]):
         raise web.HTTPConflict(text='No local process is configured for this app.')
+    if action == 'stop' and app_id in STANDALONE:
+        raise web.HTTPForbidden(text='This app manages its own lifetime.')
     if operations.get(app_id):
         raise web.HTTPConflict(text='An operation is already in progress')
     operations[app_id] = 'Starting…' if action == 'start' else 'Stopping…'
     async def work():
         try:
-            result = await asyncio.to_thread(manager.launch if action=='start' else manager.stop, APPS[app_id])
+            if app_id in STANDALONE:
+                result = await start_standalone(request, APPS[app_id])
+            else:
+                result = await asyncio.to_thread(manager.launch if action=='start' else manager.stop, APPS[app_id])
             states.setdefault(app_id,{})['message'] = result
         except Exception as exc:
             logging.exception('Operation failed')
@@ -274,17 +305,14 @@ def main():
         app['hosts'].add(f'{socket.gethostname().lower()}:{PORT}')
     app['internal_key'] = key
     app['tasks'] = set()
-    app['page_launch'] = {name: asyncio.Lock() for name in ('gallery', 'screening')}
+    app['page_launch'] = {name: asyncio.Lock() for name in STANDALONE}
     app.router.add_route('*','/login',login)
     app.router.add_route('*','/account/password',change_password)
     app.router.add_post('/logout',logout)
     app.router.add_get('/',index)
     app.router.add_get('/api/status',status)
     app.router.add_post('/api/apps/{app}/{action}',operate)
-    app.router.add_get('/{module:bridge}/', module_page)
-    app.router.add_get('/{module:gallery|screening}', app_root)
-    app.router.add_route('*', '/{module:gallery|screening}/{path:.*}', app_page)
-    app.router.add_route('*','/modules/{module}/{path:.*}',proxy)
+    add_app_routes(app)
     app.cleanup_ctx.append(lifetime)
     app.cleanup_ctx.append(proxy_context)
     if '--open' in sys.argv:

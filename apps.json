@@ -4,14 +4,13 @@
     "name": "Home Gallery",
     "description": "Personal photos, videos and albums",
     "url": "http://127.0.0.1:8091/",
-    "health": "http://127.0.0.1:8091/api/status",
-    "proxyUrl": "http://127.0.0.1:8091",
+    "health": "http://127.0.0.1:8091/health",
     "cwd": "{appsRoot}/home-gallery/publish",
     "command": [
       "dotnet",
       "{cwd}/HomeGallery.Api.dll",
       "--Gallery:Mode",
-      "Managed"
+      "Standalone"
     ],
     "requires": "{cwd}/HomeGallery.Api.dll",
     "match": "{cwd}/HomeGallery.Api.dll"
@@ -88,15 +87,12 @@
     "id": "screening",
     "name": "Screening Room",
     "description": "Movies, TV, watch history and upcoming releases",
-    "url": "http://127.0.0.1:8095/",
+    "url": "http://127.0.0.1:8095/screening/",
     "health": "http://127.0.0.1:8095/health",
-    "proxyUrl": "http://127.0.0.1:8095",
     "cwd": "{appsRoot}/screening-room/publish",
     "command": [
       "dotnet",
-      "{cwd}/ScreeningRoom.dll",
-      "--Managed",
-      "true"
+      "{cwd}/ScreeningRoom.dll"
     ],
     "match": "{cwd}/ScreeningRoom.dll",
     "requires": "{cwd}/ScreeningRoom.dll"

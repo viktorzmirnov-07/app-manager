@@ -1,6 +1,6 @@
 # App Manager
 
-App Manager is a Windows launcher with a tray interface and a sign-in-protected web hub. It tracks configured processes and can launch or stop them. Gallery, Bridge and Screening Room can also open through the hub. Each application is installed separately.
+App Manager is a Windows launcher with a tray interface and a sign-in-protected web hub. Home Gallery and Screening Room open at their own addresses. Bridge uses the hub’s authenticated proxy. Each application is installed separately.
 
 ## Run locally
 
@@ -13,7 +13,7 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe web_manager.py --open
 ```
 
-The setup command displays a random temporary password once. Open the launcher at `http://127.0.0.1:8092/`, sign in and choose a new password. Run `auth_store.py --reset` from the same environment to reset the password and invalidate existing sessions. For the Windows tray interface use `.\.venv\Scripts\pythonw.exe manager.py`. Proxied module links in the tray use the running web hub.
+The setup command displays a random temporary password once. Open the launcher at `http://127.0.0.1:8092/`, sign in and choose a new password. Run `auth_store.py --reset` from the same environment to reset the password and invalidate existing sessions. For the Windows tray interface use `.\.venv\Scripts\pythonw.exe manager.py`. The tray can open Gallery and Screening Room directly even when the web hub is stopped.
 
 ## ComfyUI and Ollama
 
@@ -34,7 +34,11 @@ Each profile can override the working directory (`cwd`), command argument array,
 | `{root}` | This App Manager checkout |
 | `{localAppData}` | The Windows user's local application data directory |
 
-Home Gallery runs the .NET 11 release in the sibling `home-gallery/publish` directory. From the Gallery checkout, run `.\scripts\Build.ps1 -OutputDirectory publish` to build the React client and API together. If your release lives elsewhere, override the Gallery profile’s `cwd`. In `appsettings.Local.json` next to `HomeGallery.Api.dll`, set `Gallery:Root` to the media root, `Gallery:State` to the catalog directory, and `Gallery:HubKeyPath` to App Manager’s shared key file. An existing library should keep its original root and state paths. The profile starts Gallery in managed mode on port 8091 and checks `/api/status`. Open Gallery through the hub’s **Gallery** link.
+Home Gallery opens at `http://127.0.0.1:8091/` and Screening Room opens at `http://127.0.0.1:8095/screening/`. Both publish a local `/health` endpoint. Gallery manages its own password and Screening Room opens directly. Existing hub bookmarks start the application if needed and redirect to its page, retaining filters and browser fragments. The launcher offers Start and Open for these two apps.
+
+Build Gallery from its checkout with `.\scripts\Build.ps1 -OutputDirectory publish`. Its launcher profile uses the sibling `home-gallery/publish` directory. To use an existing library, keep its `Gallery:Root` and `Gallery:State` values in the app’s configuration. To launch either app using its own existing Windows task, set `scheduledTask` in its local profile.
+
+For remote launching, first configure a private Tailscale endpoint for each application. Set each profile’s `tailnetUrl` in `apps.local.json` to its full private base URL, including the assigned port and the trailing `/screening/` for Screening Room. A local browser uses `url`. A remote browser uses the configured `tailnetUrl` even when it opens the launcher using another hostname.
 
 For example, set `APP_MANAGER_APPS_ROOT` to the applications folder if their installations live outside this checkout's parent. Python-based profiles default to each app's own virtual environment. Override its command to use an existing interpreter. Screening Room defaults to the sibling `screening-room/publish` folder. If you publish elsewhere, set its `cwd` to the directory containing `ScreeningRoom.dll`. Keep an existing installation's own library/data path when changing where its executable is launched. For an Ollama desktop installation in a custom location, override its `cwd`. Telegram Bridge defaults to the sibling `telegram-bridge` checkout and uses that checkout's virtual environment and `bot.py`. For a direct launch, set per-instance environment variables such as `TELEGRAM_BRIDGE_DATA_DIR` under its `env`. For an instance managed by Windows Task Scheduler, set `scheduledTask` to the task name selected during Telegram Bridge installation. The launcher verifies the task targets that checkout before starting or stopping it. A scheduled instance uses the environment configured for the Windows task. Set `url` locally to open the correct bot in Telegram.
 
@@ -42,7 +46,7 @@ For example, set `APP_MANAGER_APPS_ROOT` to the applications folder if their ins
 
 The hub stores its login database, shared module key and logs in `%LOCALAPPDATA%\AppManager`; override with `APP_MANAGER_DATA_DIR`. Set `APP_MANAGER_KEY_FILE` to reuse an existing internal key or to share it with services expecting a different location. A path supplied via this override must exist. A new installation generates its own random key when initialized.
 
-The hub forwards its shared key only to configured loopback module URLs. Configure each module to use the same key. Existing third-party programs may require their original key location. Launching the hub with a different key will leave those modules unable to authenticate. Keep runtime files under a directory accessible only to your Windows account and system services. Use a private backup for runtime files and local configuration.
+Bridge uses the hub’s shared key for its configured loopback proxy and health endpoint. Keep runtime files under a directory accessible only to your Windows account and system services. Use a private backup for runtime files and local configuration.
 
 ## Private network access
 

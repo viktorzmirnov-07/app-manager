@@ -15,7 +15,8 @@ function createCard(app){
  const start=card.querySelector('.start'),stop=card.querySelector('.stop');
  start.title=`Start ${app.name}`;start.setAttribute('aria-label',start.title);start.onclick=()=>action(app.id,'start');
  stop.title=`Stop ${app.name} and its current tasks`;stop.setAttribute('aria-label',`Stop ${app.name}`);stop.onclick=()=>action(app.id,'stop');
- start.hidden=stop.hidden=!app.controllable;
+ start.hidden=!app.controllable;
+ stop.hidden=!app.controllable||!app.canStop;
  if(app.url){const link=document.createElement('a');link.className='button';link.innerHTML=openIcon;link.title=`Open ${app.name}`;link.setAttribute('aria-label',link.title);link.target=app.url.startsWith('/')?'_self':'_blank';link.rel='noopener';link.href=appUrl(app.url);card.querySelector('.actions').prepend(link)}
  cards.set(app.id,card);document.querySelector('#apps').append(card);return card
 }
