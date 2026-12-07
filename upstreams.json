@@ -1,0 +1,40 @@
+{
+  "comfy": {
+    "repository": "https://github.com/Comfy-Org/ComfyUI",
+    "commit": "a7169322485d0049380fb207fa17e9fb3ec40486",
+    "custom_nodes": {
+      "ComfyUI-GGUF": {
+        "repository": "https://github.com/city96/ComfyUI-GGUF",
+        "commit": "6ea2651e7df66d7585f6ffee804b20e92fb38b8a"
+      },
+      "ComfyUI-KJNodes": {
+        "repository": "https://github.com/kijai/ComfyUI-KJNodes",
+        "commit": "d3cfe21625e5170126ce06fbfcfe1d88108688c3"
+      },
+      "comfyui-krea2edit": {
+        "repository": "https://github.com/lbouaraba/comfyui-krea2edit",
+        "commit": "86f886dac23013d88996e3a2e99093ba44d322fb"
+      },
+      "ComfyUI-Manager": {
+        "repository": "https://github.com/Comfy-Org/ComfyUI-Manager",
+        "commit": "14b5aaab711ad1f1306d420732a923fb058c44d7"
+      },
+      "ComfyUI-MMAudio": {
+        "repository": "https://github.com/kijai/ComfyUI-MMAudio",
+        "commit": "8eaeb72edc3aaf2059b57f2d96a1f6f689f19ae2"
+      },
+      "ComfyUI-PainterI2Vadvanced": {
+        "repository": "https://github.com/princepainter/ComfyUI-PainterI2Vadvanced",
+        "commit": "a044ac7b2a33565343ddc75283c94a41371b4352"
+      },
+      "ComfyUI-VideoHelperSuite": {
+        "repository": "https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite",
+        "commit": "4d907bee61e92c2e65af3bd6383a4e4d356126d1"
+      }
+    }
+  },
+  "ollama": {
+    "repository": "https://github.com/ollama/ollama",
+    "version": "0.35.1"
+  }
+}

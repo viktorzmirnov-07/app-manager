@@ -3,6 +3,7 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 apps.local.json
+upstreams.local.md
 network.json
 .env
 .env.*

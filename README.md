@@ -15,6 +15,12 @@ py -3.12 -m venv .venv
 
 The setup command displays a random temporary password once. Open the launcher at `http://127.0.0.1:8092/`, sign in and choose a new password. Run `auth_store.py --reset` from the same environment to reset the password and invalidate existing sessions. For the Windows tray interface use `.\.venv\Scripts\pythonw.exe manager.py`. Proxied module links in the tray use the running web hub.
 
+## ComfyUI and Ollama
+
+The [upstream versions](upstreams.json) record the installed ComfyUI revision, seven third-party custom node revisions, and the Ollama desktop version. To reproduce this setup, check out ComfyUI at its recorded commit and install its dependencies in its own virtual environment. For each plugin you use, check out the listed repository at its commit under `custom_nodes/<name>`. Install the matching Ollama Windows release separately.
+
+The stock `comfy` profile starts `main.py --listen 127.0.0.1` on port 8188. The `ollama` profile starts the desktop app and checks its local API on port 11434. Use the ignored `apps.local.json` for machine-specific launch settings, such as ComfyUI's `--output-directory` and `--extra-model-paths-config` arguments or Ollama's `env.OLLAMA_MODELS` directory. You can keep a private list of model requirements in `upstreams.local.md` for manual setup.
+
 ## Configure installed apps
 
 `apps.json` contains six external application profiles. An unavailable installation displays **Setup needed**. Copy `apps.local.example.json` to `apps.local.json` and edit entries by ID. Restart the launcher to apply changes. Set `APP_MANAGER_APPS` to read the overrides from a different file. The sample disables Telegram until its installation is configured.
