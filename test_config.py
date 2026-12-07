@@ -42,6 +42,12 @@ class ConfigTests(unittest.TestCase):
         profiles = self.profiles([{'id': 'telegram', 'scheduledTask': 'Test bot instance',
                                    'env': {'TELEGRAM_BRIDGE_DATA_DIR': '{cwd}/data-test'}}])
         self.assertEqual(Path(profiles['screening']['cwd']), site)
+        gallery = profiles['gallery']
+        gallery_dll = self.root / 'home-gallery' / 'publish' / 'HomeGallery.Api.dll'
+        self.assertEqual(Path(gallery['command'][1]), gallery_dll)
+        self.assertEqual(gallery['command'][2:], ['--Gallery:Mode', 'Managed'])
+        self.assertEqual(Path(gallery['match']), gallery_dll)
+        self.assertEqual(Path(gallery['requires']), gallery_dll)
         self.assertEqual(Path(profiles['telegram']['cwd']), bot)
         self.assertEqual(Path(profiles['telegram']['command'][1]), bot / 'bot.py')
         self.assertEqual(Path(profiles['telegram']['env']['TELEGRAM_BRIDGE_DATA_DIR']), bot / 'data-test')

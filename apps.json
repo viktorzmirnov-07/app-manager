@@ -4,15 +4,17 @@
     "name": "Home Gallery",
     "description": "Personal photos, videos and albums",
     "url": "http://127.0.0.1:8091/",
-    "health": "http://127.0.0.1:8091/",
+    "health": "http://127.0.0.1:8091/api/status",
     "proxyUrl": "http://127.0.0.1:8091",
-    "cwd": "{appsRoot}/HomeGallery",
+    "cwd": "{appsRoot}/home-gallery/publish",
     "command": [
-      "{cwd}/.venv/Scripts/python.exe",
-      "{cwd}/app.py"
+      "dotnet",
+      "{cwd}/HomeGallery.Api.dll",
+      "--Gallery:Mode",
+      "Managed"
     ],
-    "requires": "{cwd}/app.py",
-    "match": "{cwd}/app.py"
+    "requires": "{cwd}/HomeGallery.Api.dll",
+    "match": "{cwd}/HomeGallery.Api.dll"
   },
   {
     "id": "bridge",
